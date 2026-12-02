@@ -1,6 +1,11 @@
 
 import random
 from scapy.all import Ether, IP, TCP, ARP, wrpcap
+from pathlib import Path
+
+# Create folder if needed
+pcap_folder = Path("pcap")
+pcap_folder.mkdir(exist_ok=True)
 
 packets = []
 
@@ -64,8 +69,8 @@ packets.append(
 
 
 # Save all packets to the PCAP file
-wrpcap("pcaps/generated_traffic.pcap", packets)
+wrpcap(str(pcap_folder / "generated_traffic.pcap"), packets)
 
 print(f"Successfully generated {len(packets)} packets!")
-print("Saved to pcaps/generated_traffic.pcap")
+print("Saved to pcap/generated_traffic.pcap")
 

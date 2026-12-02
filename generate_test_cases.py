@@ -5,7 +5,7 @@ import random
 import time
 
 # Folder for test PCAP files
-pcap_folder = Path("pcaps")
+pcap_folder = Path("pcap")
 pcap_folder.mkdir(exist_ok=True)
 
 # Starting timestamp for test packets

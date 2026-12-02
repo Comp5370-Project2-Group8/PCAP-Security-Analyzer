@@ -4,7 +4,7 @@ from pathlib import Path
 import time
 
 # Create folder if needed
-pcap_folder = Path("pcaps")
+pcap_folder = Path("pcap")
 pcap_folder.mkdir(exist_ok=True)
 
 start_time = time.time()
@@ -33,7 +33,7 @@ for i in range(10):
     fast_packets.append(packet)
 
 wrpcap(str(pcap_folder / "fast_scan.pcap"), fast_packets)
-print("Created: pcaps/fast_scan.pcap")
+print("Created: pcap/fast_scan.pcap")
 
 
 # TEST 2: Slow scan
@@ -48,7 +48,7 @@ for i in range(10):
     slow_packets.append(packet)
 
 wrpcap(str(pcap_folder / "slow_scan.pcap"), slow_packets)
-print("Created: pcaps/slow_scan.pcap")
+print("Created: pcap/slow_scan.pcap")
 
 print("Edge-case PCAP files created successfully!")
 
