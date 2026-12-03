@@ -1,5 +1,5 @@
 
-from scapy.all import Ether, IP, TCP, ARP, wrpcap
+from scapy.all import Ether, IP, TCP, ARP, ICMP, Raw, wrpcap
 from pathlib import Path
 import random
 import time
@@ -82,6 +82,61 @@ for i, mac in enumerate([
     arp_packets.append(packet)
 
 save_capture("arp_change_only.pcap", arp_packets)
+
+
+# TEST 4: Ping sweep
+# One source pings 15 different hosts within 3 seconds
+sweep_packets = []
+
+for i in range(15):
+    packet = (
+        Ether(dst="ff:ff:ff:ff:ff:ff")
+        / IP(src="10.0.0.40", dst=f"10.0.2.{i + 1}")
+        / ICMP(type=8)
+    )
+    packet.time = start_time + (i * 0.2)
+    sweep_packets.append(packet)
+
+save_capture("ping_sweep_only.pcap", sweep_packets)
+
+
+# TEST 5: SYN flood
+# 200 SYNs from random (spoofed) sources to one web server in 2 seconds,
+# with no handshakes completed
+flood_packets = []
+
+for i in range(200):
+    packet = create_tcp_packet(
+        f"172.16.{random.randint(0, 255)}.{random.randint(1, 254)}",
+        "10.0.1.50",
+        80,
+        start_time + (i * 0.01)
+    )
+    flood_packets.append(packet)
+
+save_capture("syn_flood_only.pcap", flood_packets)
+
+
+# TEST 6: Cleartext protocols
+# An FTP login and a Telnet session, both sending data unencrypted
+cleartext_packets = []
+cleartext_sessions = [
+    (21, [b"USER admin\r\n", b"PASS hunter2\r\n"]),
+    (23, [b"login: admin\r\n"]),
+]
+
+for port, payloads in cleartext_sessions:
+    for payload in payloads:
+        packet = (
+            Ether(dst="ff:ff:ff:ff:ff:ff")
+            / IP(src="10.0.0.60", dst="10.0.1.60")
+            / TCP(sport=50000, dport=port, flags="PA")
+            / Raw(load=payload)
+        )
+        packet.time = start_time + len(cleartext_packets)
+        cleartext_packets.append(packet)
+
+save_capture("cleartext_only.pcap", cleartext_packets)
 
 print("All independent test PCAP files created!")
 

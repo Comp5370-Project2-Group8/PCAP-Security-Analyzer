@@ -1,5 +1,5 @@
 
-from scapy.all import rdpcap, IP, TCP, ARP
+from scapy.all import rdpcap, IP, TCP, ARP, ICMP
 from collections import defaultdict, deque
 from datetime import datetime
 from pathlib import Path
@@ -8,6 +8,48 @@ import sys
 # Detection settings
 PORT_THRESHOLD = 10
 TIME_WINDOW = 10  # seconds
+
+# Ping sweep: one source pinging this many hosts within TIME_WINDOW
+SWEEP_THRESHOLD = 10
+
+# SYN flood: this many SYNs to one service within TIME_WINDOW...
+SYN_FLOOD_THRESHOLD = 100
+# ...while fewer than this share of SYNs are followed by a completed handshake
+SYN_FLOOD_ACK_RATIO = 0.5
+
+# Protocols that send logins and data unencrypted
+CLEARTEXT_PORTS = {
+    21: "FTP",
+    23: "Telnet",
+    110: "POP3",
+    143: "IMAP",
+}
+
+
+def max_in_window(events):
+    """Return the most distinct keys seen within any TIME_WINDOW.
+
+    events is a list of (timestamp, key) tuples.
+    """
+    events.sort()
+    window = deque()
+    counts = defaultdict(int)
+    best = 0
+
+    for timestamp, key in events:
+        window.append((timestamp, key))
+        counts[key] += 1
+
+        while window and timestamp - window[0][0] > TIME_WINDOW:
+            _, old_key = window.popleft()
+            counts[old_key] -= 1
+
+            if counts[old_key] == 0:
+                del counts[old_key]
+
+        best = max(best, len(counts))
+
+    return best
 
 
 def detect_port_scans(packets):
@@ -89,6 +131,116 @@ def detect_arp_changes(packets):
     return alerts
 
 
+def detect_ping_sweeps(packets):
+    pings = defaultdict(list)
+    alerts = []
+
+    for packet in packets:
+        # ICMP type 8 is an echo request (a ping)
+        if IP in packet and ICMP in packet and packet[ICMP].type == 8:
+            pings[packet[IP].src].append(
+                (float(packet.time), packet[IP].dst)
+            )
+
+    for source_ip, events in pings.items():
+        hosts = max_in_window(events)
+
+        if hosts >= SWEEP_THRESHOLD:
+            alerts.append(
+                "POSSIBLE PING SWEEP DETECTED!\n"
+                f"Source IP: {source_ip}\n"
+                f"Hosts pinged: {hosts}\n"
+                f"Time window: {TIME_WINDOW} seconds"
+            )
+
+    return alerts
+
+
+def detect_syn_floods(packets):
+    syns = defaultdict(list)
+    sources = defaultdict(set)
+    acks = defaultdict(int)
+    alerts = []
+
+    for packet in packets:
+        if IP not in packet or TCP not in packet:
+            continue
+
+        flags = int(packet[TCP].flags)
+        target = (packet[IP].dst, packet[TCP].dport)
+
+        if (flags & 0x02) and not (flags & 0x10):
+            # SYN without ACK: a new connection attempt
+            # Each SYN is its own event, so key it by packet index
+            syns[target].append((float(packet.time), len(syns[target])))
+            sources[target].add(packet[IP].src)
+        elif (flags & 0x10) and not (flags & 0x07):
+            # ACK without SYN, FIN or RST: the client finishing a handshake
+            # or continuing a connection to the target
+            acks[target] += 1
+
+    for (destination_ip, destination_port), events in syns.items():
+        total_syns = len(events)
+        peak = max_in_window(events)
+        ack_ratio = acks[(destination_ip, destination_port)] / total_syns
+
+        if peak >= SYN_FLOOD_THRESHOLD and ack_ratio < SYN_FLOOD_ACK_RATIO:
+            alerts.append(
+                "POSSIBLE SYN FLOOD DETECTED!\n"
+                f"Target: {destination_ip}:{destination_port}\n"
+                f"Peak SYNs: {peak} in {TIME_WINDOW} seconds\n"
+                f"Total SYNs: {total_syns}\n"
+                f"Unique source IPs: "
+                f"{len(sources[(destination_ip, destination_port)])}\n"
+                f"Handshakes completed: {ack_ratio:.0%}"
+            )
+
+    return alerts
+
+
+def detect_cleartext_protocols(packets):
+    seen = set()
+    alerts = []
+
+    for packet in packets:
+        if IP not in packet or TCP not in packet:
+            continue
+
+        # Only flag packets that carry data, so scans and empty
+        # handshakes to these ports are not reported
+        if len(packet[TCP].payload) == 0:
+            continue
+
+        source_port = packet[TCP].sport
+        destination_port = packet[TCP].dport
+
+        if destination_port in CLEARTEXT_PORTS:
+            client, server, port = (
+                packet[IP].src, packet[IP].dst, destination_port
+            )
+        elif source_port in CLEARTEXT_PORTS:
+            client, server, port = (
+                packet[IP].dst, packet[IP].src, source_port
+            )
+        else:
+            continue
+
+        # One alert per client, server and protocol
+        if (client, server, port) in seen:
+            continue
+        seen.add((client, server, port))
+
+        alerts.append(
+            "CLEARTEXT PROTOCOL DETECTED!\n"
+            f"Protocol: {CLEARTEXT_PORTS[port]} (port {port})\n"
+            f"Client: {client}\n"
+            f"Server: {server}\n"
+            "Data, including any logins, is sent unencrypted"
+        )
+
+    return alerts
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: python3 analyzer.py <pcap_file>")
@@ -102,9 +254,13 @@ def main():
         print("Error reading PCAP:", error)
         return
 
-    port_alerts = detect_port_scans(packets)
-    arp_alerts = detect_arp_changes(packets)
-    all_alerts = port_alerts + arp_alerts
+    detectors = [
+        ("Port scan alerts", detect_port_scans),
+        ("ARP change alerts", detect_arp_changes),
+        ("Ping sweep alerts", detect_ping_sweeps),
+        ("SYN flood alerts", detect_syn_floods),
+        ("Cleartext protocol alerts", detect_cleartext_protocols),
+    ]
 
     report = [
         "PCAP SECURITY ANALYSIS REPORT",
@@ -112,10 +268,15 @@ def main():
         f"Date: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         f"File: {filename}",
         f"Total packets: {len(packets)}",
-        f"Port scan alerts: {len(port_alerts)}",
-        f"ARP change alerts: {len(arp_alerts)}",
-        "-" * 40
     ]
+    all_alerts = []
+
+    for label, detector in detectors:
+        alerts = detector(packets)
+        report.append(f"{label}: {len(alerts)}")
+        all_alerts.extend(alerts)
+
+    report.append("-" * 40)
 
     if all_alerts:
         report.extend(all_alerts)
