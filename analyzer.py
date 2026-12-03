@@ -1,6 +1,6 @@
 
-from scapy.all import rdpcap, IP, TCP, ARP, ICMP
-from collections import defaultdict, deque
+from scapy.all import rdpcap, IP, TCP, UDP, ARP, ICMP
+from collections import defaultdict, deque, Counter
 from datetime import datetime
 from pathlib import Path
 import sys
@@ -8,7 +8,7 @@ import sys
 # Detection settings
 PORT_THRESHOLD = 10
 TIME_WINDOW = 10  # seconds
-
+HORIZONTAL_THRESHOLD = 10
 # Ping sweep: one source pinging this many hosts within TIME_WINDOW
 SWEEP_THRESHOLD = 10
 
@@ -102,6 +102,42 @@ def detect_port_scans(packets):
 
     return alerts
 
+def detect_horizontal_scans(packets):
+    connections = defaultdict(list)
+    alerts = []
+
+    for packet in packets:
+        if IP not in packet or TCP not in packet:
+            continue
+
+        flags = int(packet[TCP].flags)
+
+        # Only count initial TCP SYN attempts
+        if not (flags & 0x02) or (flags & 0x10):
+            continue
+
+        source_ip = packet[IP].src
+        destination_ip = packet[IP].dst
+        destination_port = packet[TCP].dport
+        timestamp = float(packet.time)
+
+        connections[(source_ip, destination_port)].append(
+            (timestamp, destination_ip)
+        )
+
+    for (source_ip, port), events in connections.items():
+        hosts = max_in_window(events)
+
+        if hosts >= HORIZONTAL_THRESHOLD:
+            alerts.append(
+                "POSSIBLE HORIZONTAL PORT SCAN DETECTED!\n"
+                f"Source IP: {source_ip}\n"
+                f"Destination port: {port}\n"
+                f"Unique destination hosts: {hosts}\n"
+                f"Time window: {TIME_WINDOW} seconds"
+            )
+
+    return alerts
 
 def detect_arp_changes(packets):
     arp_table = {}
@@ -241,6 +277,65 @@ def detect_cleartext_protocols(packets):
     return alerts
 
 
+def generate_traffic_statistics(packets):
+    protocols = Counter()
+    source_ips = Counter()
+    destination_ips = Counter()
+    destination_ports = Counter()
+
+    for packet in packets:
+        if ARP in packet:
+            protocols["ARP"] += 1
+        elif TCP in packet:
+            protocols["TCP"] += 1
+        elif UDP in packet:
+            protocols["UDP"] += 1
+        elif ICMP in packet:
+            protocols["ICMP"] += 1
+        else:
+            protocols["Other"] += 1
+
+        if IP in packet:
+            source_ips[packet[IP].src] += 1
+            destination_ips[packet[IP].dst] += 1
+
+        if TCP in packet:
+            destination_ports[("TCP", packet[TCP].dport)] += 1
+        elif UDP in packet:
+            destination_ports[("UDP", packet[UDP].dport)] += 1
+
+    unique_ips = set(source_ips) | set(destination_ips)
+
+    statistics = [
+        "NETWORK TRAFFIC STATISTICS",
+        "-" * 40,
+        f"Unique IPv4 addresses: {len(unique_ips)}",
+        f"Unique source IPv4 addresses: {len(source_ips)}",
+        f"Unique destination IPv4 addresses: {len(destination_ips)}",
+        "",
+        "Protocol Distribution:"
+    ]
+
+    for protocol in ["TCP", "UDP", "ICMP", "ARP", "Other"]:
+        count = protocols[protocol]
+        percentage = (count / len(packets) * 100) if packets else 0
+        statistics.append(
+            f"{protocol}: {count} packets ({percentage:.1f}%)"
+        )
+
+    statistics.append("\nTop 5 Source IPv4 Addresses:")
+
+    for ip, count in source_ips.most_common(5):
+        statistics.append(f"{ip}: {count} packets")
+
+    statistics.append("\nTop 5 Destination Ports:")
+
+    for (protocol, port), count in destination_ports.most_common(5):
+        statistics.append(f"{protocol}/{port}: {count} packets")
+
+    return "\n".join(statistics)
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: python3 analyzer.py <pcap_file>")
@@ -256,6 +351,7 @@ def main():
 
     detectors = [
         ("Port scan alerts", detect_port_scans),
+        ("Horizontal scan alerts", detect_horizontal_scans),
         ("ARP change alerts", detect_arp_changes),
         ("Ping sweep alerts", detect_ping_sweeps),
         ("SYN flood alerts", detect_syn_floods),
@@ -284,6 +380,8 @@ def main():
         report.append(
             "No suspicious activity detected by the current rules."
         )
+    report.append("=" * 40)
+    report.append(generate_traffic_statistics(packets))
 
     report_text = "\n\n".join(report)
 
