@@ -5,19 +5,16 @@ import argparse
 import analyzer
 from scapy.all import rdpcap
 
-
 def main():
     #set up command-line arguments.
     parser = argparse.ArgumentParser(
         description="PCAP Analyzer with custom detection thresholds"
     )
-
     #required PCAP file.
     parser.add_argument(
         "pcap_file",
         help="Path to the PCAP file"
     )
-
     #optional detection settings.
     parser.add_argument(
         "--threshold",
@@ -25,7 +22,6 @@ def main():
         default=10,
         help="Minimum number of unique ports (default: 10)"
     )
-
     parser.add_argument(
         "--window",
         type=float,
@@ -71,7 +67,6 @@ def main():
             print(f"\n{alert}")
     else:
         print("No suspicious activity detected.")
-
 
 if __name__ == "__main__":
     main()
