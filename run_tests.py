@@ -5,7 +5,6 @@ from pathlib import Path
 from scapy.all import rdpcap
 import analyzer
 
-
 #test name, file, threshold, window, expected port alerts, expected ARP alerts
 test_cases = [
     ("Normal Traffic", "pcap/normal_only.pcap", 10, 10, 0, 0),
@@ -15,7 +14,6 @@ test_cases = [
     ("Slow Scan", "pcap/slow_scan.pcap", 10, 10, 0, 0),
     ("Extended Window", "pcap/slow_scan.pcap", 10, 100, 1, 0),
 ]
-
 
 def run_test(name, filename, threshold, window, expected_port, expected_arp):
     #check whether the PCAP file exists.
@@ -55,7 +53,6 @@ def run_test(name, filename, threshold, window, expected_port, expected_arp):
 
     return passed
 
-
 def main():
     #display the test report header.
     print("\nPCAP AUTOMATED TEST RESULTS")
@@ -74,7 +71,6 @@ def main():
     print(f"Total Tests: {total}")
     print(f"Passed: {passed_count}")
     print(f"Failed: {total - passed_count}")
-
 
 if __name__ == "__main__":
     main()
