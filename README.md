@@ -56,3 +56,78 @@ python3 analyzer.py pcap/horizontal_slow_scan.pcap
 ```
 
 The fast horizontal scan should trigger an alert, while the below-threshold and slow horizontal scans should not.
+
+
+
+## Custom threshold configuration
+
+The `threshold_analyzer.py` script allows users to adjust the port scan detection threshold and time window without modifying the original `analyzer.py`.
+
+The default settings are 10 unique destination ports within 10 seconds.
+
+### Usage
+
+Run with default settings:
+
+```bash
+python3 threshold_analyzer.py pcap/port_scan_only.pcap
+```
+
+Run with custom settings:
+
+```bash
+python3 threshold_analyzer.py pcap/port_scan_only.pcap --threshold 20 --window 10
+```
+
+### Options
+
+- `--threshold`: Minimum number of unique destination ports required to trigger a port scan alert (default: 10).
+- `--window`: Time window in seconds used for port scan detection (default: 10).
+
+The script reuses the existing port scan and ARP change detection functions and displays the selected settings and results in the terminal.
+
+This feature supports comparing detection results under different threshold settings.
+
+## Automated testing
+
+The `run_tests.py` script automatically runs six predefined test cases using sample PCAP files and detection settings.
+
+### Test cases
+
+| Test | Description |
+| --- | --- |
+| Normal Traffic | Verifies that normal traffic does not trigger port scan or ARP change alerts |
+| Port Scan | Verifies detection of a simulated port scan |
+| ARP Change | Verifies detection of an unexpected ARP mapping change |
+| High Threshold | Verifies that a higher port threshold changes detection results |
+| Slow Scan | Verifies that a slow scan is not detected within a short time window |
+| Extended Window | Verifies that a longer time window allows slow scan detection |
+
+### Usage
+
+```bash
+python3 run_tests.py
+```
+
+The script compares actual port scan and ARP change alert counts with expected results. Each test displays PASS or FAIL, followed by a summary of the total number of passed and failed tests.
+
+### Test results
+
+During initial testing, all six test cases passed.
+
+```text
+PCAP AUTOMATED TEST RESULTS
+========================================
+Normal Traffic       PASS
+Port Scan            PASS
+ARP Change           PASS
+High Threshold       PASS
+Slow Scan            PASS
+Extended Window      PASS
+----------------------------------------
+Total Tests: 6
+Passed: 6
+Failed: 0
+```
+
+Both scripts reuse the existing detection functions without modifying the original analyzer code.
